@@ -251,6 +251,16 @@ pourcentage brut, et trois directions et non deux : « pas encore ouvert »,
 - **Garde-fou de plausibilité** : un export amputé servi avec un code 200
   abîmerait l'archive sans bruit. En dessous de 150 000 sujets, ou de 70 % du
   relevé précédent, rien n'est écrit et le script échoue bruyamment.
+- **Garde-fou de cohérence** : un relevé peut aussi être faux *sans* être
+  petit. Celui du 10/11/2026 avait 8,5 % de sujets en plus et donnait pour
+  fermées des places qui rouvraient le lendemain. Quand un passage cumule des
+  fermetures au-delà de trois fois la médiane récente **et** des nouveaux
+  sujets au-delà de deux fois, rien n'est écrit. Sur tout le journal, seul ce
+  relevé-là déclenche la règle.
+- **Retrait après coup** : `retirer_passage.py` rejoue un passage à partir de
+  deux états datés de la réserve et le soustrait des compteurs. C'est ainsi que
+  les passages 09→10 et 10→11 novembre ont été retirés. Les états ne sont gardés
+  que soixante jours : passé ce délai, un passage ne se retire plus.
 - **Deux tentatives** de téléchargement à 60 s d'intervalle : un échec coûte une
   journée qu'on ne rattrapera pas.
 - **Snapshot rejoué** : le script lit la date de traitement au portail et refuse

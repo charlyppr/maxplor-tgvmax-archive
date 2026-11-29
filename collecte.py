@@ -55,6 +55,18 @@ DELAI = 180
 PLANCHER_SUJETS = 150_000
 PLANCHER_RELATIF = 0.70
 
+# Le cas inverse ne se voit pas à la taille : le relevé du 10/11/2026 avait
+# *plus* de sujets que la veille (+8,5 %), et donnait pour fermées des places
+# qui rouvraient le lendemain. Sa signature est double — une base qui change
+# (11,7 % de nouveaux contre ~3 %) et des fermetures en masse (4,2 fois la
+# médiane). Chacune seule arrive pour de vrai : le 16/10 a gonflé sa base sans
+# rien fermer, le 28/10 a fermé un tiers des Intercités sans changer de base.
+# Les deux ensemble, sur tout le journal, n'arrivent qu'une fois. Voir
+# `passage_aberrant`.
+ABERRANT_FERME = 3.0
+ABERRANT_NOUVEAUX = 2.0
+ABERRANT_HISTOIRE = 14
+
 RACINE = Path(__file__).resolve().parent
 ETAT = RACINE / "etat" / "precedent.csv.gz"
 CPT = RACINE / "compteurs"
@@ -600,6 +612,43 @@ def reamorcer(snapshot: dict, veille: dict, jour: date) -> dict:
     return neuf
 
 
+def passage_aberrant(bilan: dict, sujets: int) -> str | None:
+    """Dit pourquoi un passage ne ressemble à aucun autre, ou rien.
+
+    La référence est la médiane des derniers passages comptés au journal, et
+    non un seuil fixe : la part de fermetures dérive avec la saison. Les
+    passages retirés après coup n'entrent pas dans la référence.
+
+    Refuser coûte deux journées de comptage — celle-ci, et le lendemain qui
+    trouvera un trou et réamorcera. Accepter un relevé défectueux en coûte
+    autant, mais fausses et mêlées aux bonnes. On préfère le trou, qui se voit.
+    """
+    if not JOURNAL.exists() or not bilan["communs"] or not sujets:
+        return None
+    with JOURNAL.open(encoding="utf-8", newline="") as f:
+        passes = [
+            l for l in csv.DictReader(f)
+            if l.get("ferme") and l.get("communs") and "retiré" not in l.get("note", "")
+        ][-ABERRANT_HISTOIRE:]
+    if len(passes) < 7:
+        return None  # pas assez d'histoire pour savoir ce qui est normal
+
+    def mediane(valeurs: list[float]) -> float:
+        v = sorted(valeurs)
+        return (v[(len(v) - 1) // 2] + v[len(v) // 2]) / 2
+
+    ref_ferme = mediane([int(l["ferme"]) / int(l["communs"]) for l in passes])
+    ref_nouveaux = mediane([int(l["nouveaux"]) / int(l["sujets"]) for l in passes])
+    ferme = bilan["ferme"] / bilan["communs"]
+    nouveaux = bilan["nouveaux"] / sujets
+    if ferme > ABERRANT_FERME * ref_ferme and nouveaux > ABERRANT_NOUVEAUX * ref_nouveaux:
+        return (
+            f"{ferme:.2%} de fermetures ({ferme / ref_ferme:.1f} fois la médiane) "
+            f"et {nouveaux:.1%} de nouveaux sujets ({nouveaux / ref_nouveaux:.1f} fois)"
+        )
+    return None
+
+
 def journaliser(ligne: dict) -> None:
     """Ajoute une ligne au journal : la santé de l'archive, en un fichier.
 
@@ -727,6 +776,17 @@ def main() -> int:
     # récent.
     mois = jour_source[:7]
     tables, neuf, bilan = compter(snapshot, veille, date.fromisoformat(veille_jour), mois)
+
+    # Rien n'est encore écrit : on peut renoncer sans rien abîmer. L'état de
+    # la veille reste en place, demain trouvera un trou et réamorcera.
+    motif = None if args.force else passage_aberrant(bilan, len(snapshot))
+    if motif:
+        print(
+            f"✗ passage aberrant : {motif}. Rien n'est écrit ; l'état précédent "
+            f"reste en place. Si le relevé est sain, relancer avec --force.",
+            file=sys.stderr,
+        )
+        return 1
 
     for nom, table in tables.items():
         ecrire_compteurs(nom, mois, table)
